@@ -88,7 +88,7 @@ local function newPriceLookup(api)
   return auctionPrice, cheapest, vendorUnitPrice
 end
 
-local function addBaseMaterials(itemID, quantity, materials, surplus, marketMaterials)
+local function addBaseMaterials(itemID, quantity, materials, surplus, marketMaterials, requiredRecipes)
   local recipes = addon.recipes[itemID]
   if not recipes or (marketMaterials and marketMaterials[itemID]) then
     materials[itemID] = (materials[itemID] or 0) + quantity
@@ -101,16 +101,19 @@ local function addBaseMaterials(itemID, quantity, materials, surplus, marketMate
   local crafts = math.max(0, math.ceil(needed / recipe.yield))
   surplus[itemID] = crafts * recipe.yield - needed
   if crafts > 0 then
+    if requiredRecipes then
+      requiredRecipes[itemID] = recipes
+    end
     for _, reagent in ipairs(recipe.reagents) do
-      addBaseMaterials(reagent[1], reagent[2] * crafts, materials, surplus, marketMaterials)
+      addBaseMaterials(reagent[1], reagent[2] * crafts, materials, surplus, marketMaterials, requiredRecipes)
     end
   end
 end
 
-local function getBaseMaterials(recipe, crafts, marketMaterials)
+local function getBaseMaterials(recipe, crafts, marketMaterials, requiredRecipes)
   local quantities, surplus = {}, {}
   for _, reagent in ipairs(recipe.reagents) do
-    addBaseMaterials(reagent[1], reagent[2] * crafts, quantities, surplus, marketMaterials)
+    addBaseMaterials(reagent[1], reagent[2] * crafts, quantities, surplus, marketMaterials, requiredRecipes)
   end
   local materials = {}
   for itemID, quantity in pairs(quantities) do
@@ -273,6 +276,27 @@ local cooldownMaterials = {
   [15407] = true, -- Cured Rugged Hide (Refined Deeprock Salt cooldown)
 }
 
+local isSpellKnown = (C_SpellBook and C_SpellBook.IsSpellKnown) or IsSpellKnown or IsPlayerSpell
+
+local function knowsProfitRecipes(entry)
+  if not entry.requiredRecipes or not isSpellKnown then
+    return false
+  end
+  for _, alternatives in pairs(entry.requiredRecipes) do
+    local known = false
+    for _, recipe in ipairs(alternatives) do
+      if recipe.spellID and isSpellKnown(recipe.spellID) then
+        known = true
+        break
+      end
+    end
+    if not known then
+      return false
+    end
+  end
+  return true
+end
+
 local profitItems = {}
 local seen = {}
 for _, writ in ipairs(addon.writs) do
@@ -285,7 +309,8 @@ for _, writ in ipairs(addon.writs) do
       if recipes then
         local recipe = recipes[1]
         entry.yield = recipe.yield
-        entry.materials = getBaseMaterials(recipe, 1, cooldownMaterials)
+        entry.requiredRecipes = { [itemID] = recipes }
+        entry.materials = getBaseMaterials(recipe, 1, cooldownMaterials, entry.requiredRecipes)
       end
       profitItems[#profitItems + 1] = entry
     end
@@ -293,42 +318,44 @@ for _, writ in ipairs(addon.writs) do
 end
 addon.profitItemCount = #profitItems
 
-function addon.CalculateProfit(api)
+function addon.CalculateProfit(api, knownOnly)
   local auctionPrice, _, vendorUnitPrice = newPriceLookup(api)
   local results = {}
   local pricedCount = 0
   for _, entry in ipairs(profitItems) do
-    local result = { entry = entry, materials = {} }
-    local salePrice = auctionPrice(entry.id)
-    if salePrice and entry.yield then
-      result.sale = salePrice * entry.yield
-      result.cut = result.sale * addon.AUCTION_CUT_PERCENT / 100
-    end
+    if not knownOnly or knowsProfitRecipes(entry) then
+      local result = { entry = entry, materials = {} }
+      local salePrice = auctionPrice(entry.id)
+      if salePrice and entry.yield then
+        result.sale = salePrice * entry.yield
+        result.cut = result.sale * addon.AUCTION_CUT_PERCENT / 100
+      end
 
-    local totalCost = 0
-    local complete = entry.yield ~= nil
-    for _, material in ipairs(entry.materials) do
-      local vendorPrice = not cooldownMaterials[material.id] and vendorUnitPrice(material.id) or nil
-      local unitPrice = vendorPrice or auctionPrice(material.id)
-      local cost = unitPrice and unitPrice * material.quantity
-      result.materials[#result.materials + 1] = {
-        id = material.id, quantity = material.quantity, vendor = vendorPrice ~= nil, cost = cost,
-      }
-      if cost then
-        totalCost = totalCost + cost
-      else
-        complete = false
+      local totalCost = 0
+      local complete = entry.yield ~= nil
+      for _, material in ipairs(entry.materials) do
+        local vendorPrice = not cooldownMaterials[material.id] and vendorUnitPrice(material.id) or nil
+        local unitPrice = vendorPrice or auctionPrice(material.id)
+        local cost = unitPrice and unitPrice * material.quantity
+        result.materials[#result.materials + 1] = {
+          id = material.id, quantity = material.quantity, vendor = vendorPrice ~= nil, cost = cost,
+        }
+        if cost then
+          totalCost = totalCost + cost
+        else
+          complete = false
+        end
       end
-    end
-    if complete then
-      result.cost = totalCost
-      if result.sale then
-        result.rawProfit = result.sale - totalCost
-        result.netProfit = result.rawProfit - result.cut
-        pricedCount = pricedCount + 1
+      if complete then
+        result.cost = totalCost
+        if result.sale then
+          result.rawProfit = result.sale - totalCost
+          result.netProfit = result.rawProfit - result.cut
+          pricedCount = pricedCount + 1
+        end
       end
+      results[#results + 1] = result
     end
-    results[#results + 1] = result
   end
 
   table.sort(results, function(left, right)
