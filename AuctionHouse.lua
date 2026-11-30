@@ -6,6 +6,7 @@ local PANEL_WIDTH = 738
 local ROW_HEIGHT = 25
 local LIST_WIDTH = PANEL_WIDTH - 48
 local LIST_HEIGHT = 250
+local GREEN_TEXT_COLOR = { 0.52, 0.9, 0.65 }
 local panel
 
 local profitView = {
@@ -18,7 +19,7 @@ local writView = {
   itemTitle = "Craftsman's Writ", inputTitle = "Required turn-in", rewardTitle = "Rep",
   metric = "Net / Rep", detail = "Net cost per reputation point",
   priceLabel = "Writ (AH)", prefix = "Craftsman's Writ: ", plural = "writs", missingInput = "turn-ins",
-  note = "Net cost subtracts the estimated Coin Pouch payout. Rep is the base quest reward.",
+  note = "Net cost subtracts the estimated Coin Pouch payout. Rep is the base quest reward. Crafting assumes recipe access.\nClick a row to shop in Auctionator.",
 }
 
 local quillView = {
@@ -37,6 +38,18 @@ local views = {
   writView,
   profitView,
   quillView,
+}
+
+local bundleSources = {
+  { label = "Cheapest", width = 76 },
+  { source = "buy", label = "Buy from AH", width = 94 },
+  { source = "craft", label = "Craft from Materials", width = 127 },
+}
+
+local writContinents = {
+  { label = "All", width = 38 },
+  { continent = "kalimdor", label = "Kalimdor", width = 66 },
+  { continent = "easternKingdoms", label = "Eastern Kingdoms", width = 112 },
 }
 
 local columns = {
@@ -149,13 +162,13 @@ local function shopForRow(row)
     end
   else
     local entry = row.entry
-    if not row.result and #entry.bundles > 1 then
+    if not row.bundle and #entry.bundles > 1 then
       panel.status:SetText("More cached prices are needed to pick a fill for this crate.")
       return
     end
     addItem(entry.id, 1)
-    if row.result then
-      addPlanPurchases(row.result.bundle, addItem)
+    if row.bundle then
+      addPlanPurchases(row.bundle, addItem)
     else
       local bundle = entry.bundles[1]
       if not addon.vendorPrices[bundle[1]] then
@@ -192,7 +205,8 @@ local function addPlanDetails(plan, indent)
   if not plan.recipe then
     local source = plan.source == "Vendor" and "vendor" or "AH"
     GameTooltip:AddDoubleLine(
-      ("%s%d x %s (%s)"):format(indent, plan.quantity, itemName(plan.itemID), source), money(plan.cost))
+      ("%s%d x %s (%s)"):format(indent, plan.quantity, itemName(plan.itemID), source),
+      plan.cost and money(plan.cost) or "Unpriced")
     return
   end
 
@@ -264,8 +278,13 @@ local function showRowTooltip(row)
     GameTooltip:Show()
     return
   end
-  GameTooltip:SetText(view.prefix .. entry.name, 1, 0.82, 0)
-  if row.completed then
+  local title = view.prefix .. entry.name
+  if row.writStatus == "active" then
+    GameTooltip:SetText(title, unpack(GREEN_TEXT_COLOR))
+  else
+    GameTooltip:SetText(title, 1, 0.82, 0)
+  end
+  if row.writStatus == "completed" then
     GameTooltip:AddLine("Turned in today.", 0.65, 0.65, 0.65)
   end
   if entry.questID then
@@ -273,6 +292,11 @@ local function showRowTooltip(row)
     if location then
       GameTooltip:AddDoubleLine("Turn in to", location.name)
       GameTooltip:AddDoubleLine("Location", ("%s (%.2f, %.2f)"):format(location.zone, location.x, location.y))
+      if location.otherSpawns then
+        for _, spawn in ipairs(location.otherSpawns) do
+          GameTooltip:AddDoubleLine("Also at", ("%s (%.2f, %.2f)"):format(location.zone, spawn.x, spawn.y))
+        end
+      end
     else
       GameTooltip:AddLine("Turn-in location unconfirmed.", 1, 0.74, 0.35)
     end
@@ -283,8 +307,16 @@ local function showRowTooltip(row)
       GameTooltip:AddDoubleLine("Estimated Coin Pouch", purseValue(entry))
     end
     GameTooltip:AddLine("Complete auction prices unavailable.", 1, 0.74, 0.35)
-    for _, bundle in ipairs(entry.bundles) do
-      GameTooltip:AddLine(("%d x %s"):format(bundle[2], itemName(bundle[1])), 0.85, 0.85, 0.85)
+    if row.bundle then
+      if row.bundle.recipe then
+        GameTooltip:AddDoubleLine(("%d x %s"):format(row.bundle.quantity, itemName(row.bundle.itemID)),
+          row.bundle.cost and money(row.bundle.cost) or "Unpriced")
+      end
+      addPlanDetails(row.bundle, "")
+    else
+      for _, bundle in ipairs(entry.bundles) do
+        GameTooltip:AddLine(("%d x %s"):format(bundle[2], itemName(bundle[1])), 0.85, 0.85, 0.85)
+      end
     end
     GameTooltip:Show()
     return
@@ -310,20 +342,28 @@ local function showRowTooltip(row)
   GameTooltip:Show()
 end
 
-local function updateCompletion(row)
+local function updateWritStatus(row)
   local questID = panel.view == writView and row.entry and row.entry.questID
-  local checkCompletion = C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted or IsQuestFlaggedCompleted
-  local completed = questID and checkCompletion and checkCompletion(questID) == true or false
-  if row.completed == completed then
+  local status = false
+  if questID then
+    local isOnQuest = C_QuestLog and C_QuestLog.IsOnQuest
+    local checkCompletion = C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted or IsQuestFlaggedCompleted
+    if isOnQuest and isOnQuest(questID) == true then
+      status = "active"
+    elseif checkCompletion and checkCompletion(questID) == true then
+      status = "completed"
+    end
+  end
+  if row.writStatus == status then
     return
   end
-  row.completed = completed
+  row.writStatus = status
 
   for index, cell in ipairs(row.cells) do
-    if completed then
+    if status == "completed" then
       cell:SetTextColor(0.55, 0.55, 0.55)
-    elseif index == #panel.columnLayout then
-      cell:SetTextColor(0.52, 0.9, 0.65)
+    elseif (index == 2 and status == "active") or index == #panel.columnLayout then
+      cell:SetTextColor(unpack(GREEN_TEXT_COLOR))
     else
       cell:SetTextColor(HIGHLIGHT_FONT_COLOR:GetRGB())
     end
@@ -333,10 +373,10 @@ local function updateCompletion(row)
   end
 end
 
-local function refreshWritCompletion()
+local function refreshWritStatus()
   if panel and panel:IsVisible() and panel.view == writView then
     for _, row in ipairs(panel.rows) do
-      updateCompletion(row)
+      updateWritStatus(row)
     end
   end
 end
@@ -354,7 +394,7 @@ local function updateDailyResetTimer()
   if seconds and seconds >= 0 then
     panel.dailyResetTimer = C_Timer.NewTimer(math.max(seconds + 1, 2), function()
       panel.dailyResetTimer = nil
-      refreshWritCompletion()
+      refreshWritStatus()
       updateDailyResetTimer()
     end)
   end
@@ -370,9 +410,10 @@ local function setProfitColor(cell, profit)
   end
 end
 
-local function setRow(row, entry, rank, result)
+local function setRow(row, entry, rank, result, unpricedPlan)
   row.entry = entry
   row.result = result
+  row.bundle = result and result.bundle or unpricedPlan
   if not entry and not result then
     row:Hide()
     return
@@ -408,7 +449,10 @@ local function setRow(row, entry, rank, result)
     else
       local bundle = entry.bundles[1]
       local input = #entry.bundles == 1 and ("%d x %s"):format(bundle[2], itemName(bundle[1])) or "See fill options"
-      values = { "", entry.name, input, "", reward }
+      if row.bundle then
+        input = ("%d x %s"):format(row.bundle.quantity, itemName(row.bundle.itemID))
+      end
+      values = { "", entry.name, input, row.bundle and row.bundle.source or "", reward }
     end
     if view == writView then
       values[#values + 1] = purseValue(entry)
@@ -419,11 +463,11 @@ local function setRow(row, entry, rank, result)
   for index, value in ipairs(values) do
     row.cells[index]:SetText(value)
   end
-  updateCompletion(row)
+  updateWritStatus(row)
   if view == profitView then
     setProfitColor(row.cells[6], result.rawProfit)
     setProfitColor(row.cells[7], result.netProfit)
-    row.completed = nil
+    row.writStatus = nil
   elseif view == quillView then
     setProfitColor(row.cells[4], rerollSavings and math.max(rerollSavings, 0))
     setProfitColor(row.cells[5], rerollSavings and math.max(-rerollSavings, 0))
@@ -453,6 +497,15 @@ local function selectView(frame, view)
   for index, tab in ipairs(frame.viewTabs) do
     tab:SetEnabled(views[index] ~= view)
   end
+  for index, button in ipairs(frame.bundleSourceButtons) do
+    button:SetShown(view.rewardKey ~= nil)
+    button:SetEnabled(frame.bundleSourceByView[view] ~= bundleSources[index].source)
+  end
+  frame.shoppingHint:SetShown(view ~= writView)
+  frame.writContinentControls:SetShown(view == writView)
+  for index, button in ipairs(frame.writContinentButtons) do
+    button:SetEnabled(frame.writContinent ~= writContinents[index].continent)
+  end
   local layout = view == quillView and quillColumns or view == profitView and profitColumns
     or view == writView and writColumns or columns
   if frame.columnLayout ~= layout then
@@ -460,7 +513,7 @@ local function selectView(frame, view)
     layoutCells(frame.headerCells, layout)
     for _, row in ipairs(frame.rows) do
       layoutCells(row.cells, layout)
-      row.completed = nil
+      row.writStatus = nil
     end
   end
   for index, column in ipairs(layout) do
@@ -529,10 +582,19 @@ local function calculate()
       setRow(panel.rows[rank], result.entry, rank, result)
     end
   else
-    local results = {}
-    if api then
-      results, missingEntry, missingBundle = addon.Calculate(api, view.entries, view.rewardKey)
+    local entries = view.entries
+    if view == writView and panel.writContinent then
+      entries = {}
+      for _, entry in ipairs(view.entries) do
+        local location = addon.writLocations[entry.questID]
+        if location and addon.writContinentByZone[location.zone] == panel.writContinent then
+          entries[#entries + 1] = entry
+        end
+      end
     end
+    local results, unpricedPlans
+    results, missingEntry, missingBundle, unpricedPlans =
+      addon.Calculate(api, entries, view.rewardKey, panel.bundleSourceByView[view])
     local priced = {}
     for rank, result in ipairs(results) do
       priced[result.entry] = true
@@ -540,10 +602,10 @@ local function calculate()
     end
     pricedCount = #results
     rowCount = pricedCount
-    for _, entry in ipairs(view.entries) do
+    for _, entry in ipairs(entries) do
       if not priced[entry] then
         rowCount = rowCount + 1
-        setRow(panel.rows[rowCount], entry)
+        setRow(panel.rows[rowCount], entry, nil, nil, unpricedPlans[entry])
       end
     end
   end
@@ -604,15 +666,56 @@ local function makePanel(auctionFrame)
     end)
     frame.viewTabs[index] = tab
   end
-  makeText(frame, "GameFontHighlightSmall", 20, -47):SetText("Auctionator cached prices. Click a row to shop in Auctionator.")
+  frame.shoppingHint = makeText(frame, "GameFontHighlightSmall", 20, -47)
+  frame.shoppingHint:SetText("Auctionator cached prices. Click a row to shop in Auctionator.")
+
+  local continentControls = CreateFrame("Frame", nil, frame)
+  continentControls:SetPoint("TOPLEFT", 20, -43)
+  continentControls:SetSize(280, 22)
+  makeText(continentControls, "GameFontHighlightSmall", 0, -5):SetText("Turn-in")
+  frame.writContinentControls = continentControls
+  frame.writContinentButtons = {}
+  local leftInset = 45
+  for index, option in ipairs(writContinents) do
+    local button = CreateFrame("Button", nil, continentControls, "UIPanelButtonTemplate")
+    button:SetSize(option.width, 22)
+    button:SetPoint("TOPLEFT", leftInset, 0)
+    button:SetText(option.label)
+    button:SetScript("OnClick", function()
+      frame.writContinent = option.continent
+      selectView(frame, writView)
+      calculate()
+    end)
+    frame.writContinentButtons[index] = button
+    leftInset = leftInset + option.width + 3
+  end
+
+  frame.bundleSourceByView = {}
+  frame.bundleSourceButtons = {}
+  local rightInset = 20
+  for index = #bundleSources, 1, -1 do
+    local option = bundleSources[index]
+    local button = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    button:SetSize(option.width, 22)
+    button:SetPoint("TOPRIGHT", -rightInset, -43)
+    button:SetText(option.label)
+    button:SetScript("OnClick", function()
+      frame.bundleSourceByView[frame.view] = option.source
+      selectView(frame, frame.view)
+      calculate()
+    end)
+    frame.bundleSourceButtons[index] = button
+    rightInset = rightInset + option.width + 3
+  end
 
   local knownOnly = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
   knownOnly:SetSize(24, 24)
   knownOnly:SetPoint("TOPRIGHT", -150, -42)
-  knownOnly.text:SetText("Known recipes only")
-  knownOnly.text:SetFontObject("GameFontHighlightSmall")
-  knownOnly:SetHitRectInsets(0, -knownOnly.text:GetStringWidth(), 0, 0)
-  knownOnly:SetChecked(CrateOMaticDB and CrateOMaticDB.knownOnly == true)
+  local knownOnlyLabel = knownOnly:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  knownOnlyLabel:SetPoint("LEFT", knownOnly, "RIGHT", 1, 0)
+  knownOnlyLabel:SetText("Known recipes only")
+  knownOnly:SetHitRectInsets(0, -(knownOnlyLabel:GetStringWidth() + 1), 0, 0)
+  knownOnly:SetChecked((CrateOMaticDB and CrateOMaticDB.knownOnly) == true)
   knownOnly:SetScript("OnClick", function(self)
     CrateOMaticDB = CrateOMaticDB or {}
     CrateOMaticDB.knownOnly = self:GetChecked() == true
@@ -621,10 +724,13 @@ local function makePanel(auctionFrame)
   knownOnly:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetText("Known recipes only", 1, 0.82, 0)
-    GameTooltip:AddLine("Hide items you cannot craft yet. Every craft the estimate relies on, including intermediate bars and similar, must be known.", 0.85, 0.85, 0.85, true)
+    GameTooltip:AddLine("Show items whose recipe and any intermediate recipes used in the estimate are known by this character.", 0.85, 0.85, 0.85, true)
     GameTooltip:Show()
   end)
-  knownOnly:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  knownOnly:SetScript("OnLeave", function(self)
+    if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+  end)
+  knownOnly:SetScript("OnHide", knownOnly:GetScript("OnLeave"))
   frame.knownOnly = knownOnly
 
   local header = CreateFrame("Frame", nil, frame)
@@ -728,12 +834,14 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("AUCTION_HOUSE_SHOW")
 events:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
 events:RegisterEvent("QUEST_LOG_UPDATE")
+events:RegisterEvent("QUEST_ACCEPTED")
+events:RegisterEvent("QUEST_REMOVED")
 events:RegisterEvent("QUEST_TURNED_IN")
 events:SetScript("OnEvent", function(_, event, interaction)
   if event == "QUEST_LOG_UPDATE" then
-    refreshWritCompletion()
-  elseif event == "QUEST_TURNED_IN" then
-    C_Timer.After(0, refreshWritCompletion)
+    refreshWritStatus()
+  elseif event == "QUEST_ACCEPTED" or event == "QUEST_REMOVED" or event == "QUEST_TURNED_IN" then
+    C_Timer.After(0, refreshWritStatus)
   elseif event == "AUCTION_HOUSE_SHOW" or interaction == Enum.PlayerInteractionType.Auctioneer then
     -- The Blizzard auction frame is loaded on demand when the auctioneer opens.
     C_Timer.After(0, attachToAuctionHouse)

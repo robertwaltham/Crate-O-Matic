@@ -88,35 +88,110 @@ local function newPriceLookup(api)
   return auctionPrice, cheapest, vendorUnitPrice
 end
 
-function addon.Calculate(api, entries, rewardKey)
-  local auctionPrice, cheapest = newPriceLookup(api)
-  local results = {}
+local function addBaseMaterials(itemID, quantity, materials, surplus, marketMaterials, requiredRecipes)
+  local recipes = addon.recipes[itemID]
+  if not recipes or (marketMaterials and marketMaterials[itemID]) then
+    materials[itemID] = (materials[itemID] or 0) + quantity
+    return
+  end
+
+  -- The only bundled alternatives have the same yield and reagents.
+  local recipe = recipes[1]
+  local needed = quantity - (surplus[itemID] or 0)
+  local crafts = math.max(0, math.ceil(needed / recipe.yield))
+  surplus[itemID] = crafts * recipe.yield - needed
+  if crafts > 0 then
+    if requiredRecipes then
+      requiredRecipes[itemID] = recipes
+    end
+    for _, reagent in ipairs(recipe.reagents) do
+      addBaseMaterials(reagent[1], reagent[2] * crafts, materials, surplus, marketMaterials, requiredRecipes)
+    end
+  end
+end
+
+local function getBaseMaterials(recipe, crafts, marketMaterials, requiredRecipes)
+  local quantities, surplus = {}, {}
+  for _, reagent in ipairs(recipe.reagents) do
+    addBaseMaterials(reagent[1], reagent[2] * crafts, quantities, surplus, marketMaterials, requiredRecipes)
+  end
+  local materials = {}
+  for itemID, quantity in pairs(quantities) do
+    materials[#materials + 1] = { id = itemID, quantity = quantity }
+  end
+  table.sort(materials, function(left, right) return left.id < right.id end)
+  return materials
+end
+
+function addon.Calculate(api, entries, rewardKey, bundleSource)
+  local auctionPrice, cheapest, vendorUnitPrice = newPriceLookup(api)
+  local results, unpricedPlans = {}, {}
   local missingEntry, missingBundle = 0, 0
+
+  local function purchase(itemID, quantity, useVendor)
+    local vendorPrice = useVendor and vendorUnitPrice(itemID)
+    local unitPrice = vendorPrice or auctionPrice(itemID)
+    return {
+      itemID = itemID, quantity = quantity, source = vendorPrice and "Vendor" or "Buy",
+      cost = unitPrice and unitPrice * quantity or nil,
+    }
+  end
+
+  local function priceBundle(itemID, quantity)
+    if bundleSource == "buy" then
+      return purchase(itemID, quantity, false)
+    end
+    if bundleSource ~= "craft" then
+      return cheapest(itemID, quantity)
+    end
+
+    local recipes = addon.recipes[itemID]
+    if not recipes then
+      return purchase(itemID, quantity, true)
+    end
+    local recipe = recipes[1]
+    local crafts = math.ceil(quantity / recipe.yield)
+    local cost, ingredients = 0, {}
+    for _, material in ipairs(getBaseMaterials(recipe, crafts)) do
+      local input = purchase(material.id, material.quantity, true)
+      ingredients[#ingredients + 1] = input
+      cost = cost and input.cost and cost + input.cost
+    end
+    return {
+      source = "Craft", itemID = itemID, quantity = quantity, cost = cost,
+      recipe = recipe, crafts = crafts, ingredients = ingredients, remainder = 0,
+    }
+  end
 
   for _, entry in ipairs(entries) do
     local entryPrice = auctionPrice(entry.id)
-    if not entryPrice then
-      missingEntry = missingEntry + 1
-    else
-      local best, priced = nil, 0
+    local best, partial, priced = nil, nil, 0
+    if entryPrice or bundleSource then
       for _, bundle in ipairs(entry.bundles) do
-        local plan = cheapest(bundle[1], bundle[2])
-        if plan then
+        local plan = priceBundle(bundle[1], bundle[2])
+        if plan and plan.cost then
           priced = priced + 1
           if not best or plan.cost < best.cost then
             best = plan
           end
+        elseif #entry.bundles == 1 then
+          partial = plan
         end
       end
+    end
 
-      if best then
-        local total = entryPrice + best.cost
-        local netCost = total - (entry.estimatedPurse or 0)
-        local reward = entry[rewardKey]
-        results[#results + 1] = {
-          entry = entry, entryPrice = entryPrice, bundle = best,
-          reward = reward, total = total, netCost = netCost, perReward = netCost / reward, pricedBundles = priced,
-        }
+    if entryPrice and best then
+      local total = entryPrice + best.cost
+      local netCost = total - (entry.estimatedPurse or 0)
+      local reward = entry[rewardKey]
+      results[#results + 1] = {
+        entry = entry, entryPrice = entryPrice, bundle = best,
+        reward = reward, total = total, netCost = netCost, perReward = netCost / reward, pricedBundles = priced,
+      }
+    else
+      unpricedPlans[entry] = best or partial or nil
+      if not entryPrice then
+        missingEntry = missingEntry + 1
       else
         missingBundle = missingBundle + 1
       end
@@ -132,7 +207,7 @@ function addon.Calculate(api, entries, rewardKey)
     end
     return left.entry.id < right.entry.id
   end)
-  return results, missingEntry, missingBundle
+  return results, missingEntry, missingBundle, unpricedPlans
 end
 
 local writTiers = {
@@ -201,42 +276,16 @@ local cooldownMaterials = {
   [15407] = true, -- Cured Rugged Hide (Refined Deeprock Salt cooldown)
 }
 
-local function addBaseMaterials(itemID, quantity, materials, surplus, required)
-  local recipes = addon.recipes[itemID]
-  if cooldownMaterials[itemID] or not recipes then
-    materials[itemID] = (materials[itemID] or 0) + quantity
-    return
-  end
+local isSpellKnown = (C_SpellBook and C_SpellBook.IsSpellKnown) or IsSpellKnown or IsPlayerSpell
 
-  -- The only bundled alternatives have the same yield and reagents.
-  local recipe = recipes[1]
-  local needed = quantity - (surplus[itemID] or 0)
-  local crafts = math.max(0, math.ceil(needed / recipe.yield))
-  surplus[itemID] = crafts * recipe.yield - needed
-  if crafts > 0 then
-    -- Remember each intermediate craft so the "known recipes" filter can check it.
-    required[itemID] = recipes
-    for _, reagent in ipairs(recipe.reagents) do
-      addBaseMaterials(reagent[1], reagent[2] * crafts, materials, surplus, required)
-    end
-  end
-end
-
-local function knowsSpell(spellID)
-  local isKnown = IsPlayerSpell or IsSpellKnown or (C_SpellBook and C_SpellBook.IsSpellKnown)
-  return isKnown and isKnown(spellID) == true or false
-end
-
--- True when the player knows a recipe for every craft this item's cost estimate relies on:
--- the item itself plus any intermediate crafts. Any listed alternative recipe is enough.
-function addon.KnowsProfitRecipes(entry)
-  if not entry.required then
+local function knowsProfitRecipes(entry)
+  if not entry.requiredRecipes or not isSpellKnown then
     return false
   end
-  for _, recipes in pairs(entry.required) do
+  for _, alternatives in pairs(entry.requiredRecipes) do
     local known = false
-    for _, recipe in ipairs(recipes) do
-      if recipe.spellID and knowsSpell(recipe.spellID) then
+    for _, recipe in ipairs(alternatives) do
+      if recipe.spellID and isSpellKnown(recipe.spellID) then
         known = true
         break
       end
@@ -260,15 +309,8 @@ for _, writ in ipairs(addon.writs) do
       if recipes then
         local recipe = recipes[1]
         entry.yield = recipe.yield
-        local quantities, surplus = {}, {}
-        entry.required = { [itemID] = recipes }
-        for _, reagent in ipairs(recipe.reagents) do
-          addBaseMaterials(reagent[1], reagent[2], quantities, surplus, entry.required)
-        end
-        for materialID, quantity in pairs(quantities) do
-          entry.materials[#entry.materials + 1] = { id = materialID, quantity = quantity }
-        end
-        table.sort(entry.materials, function(left, right) return left.id < right.id end)
+        entry.requiredRecipes = { [itemID] = recipes }
+        entry.materials = getBaseMaterials(recipe, 1, cooldownMaterials, entry.requiredRecipes)
       end
       profitItems[#profitItems + 1] = entry
     end
@@ -281,40 +323,37 @@ function addon.CalculateProfit(api, knownOnly)
   local results = {}
   local pricedCount = 0
   for _, entry in ipairs(profitItems) do
-    local include = not knownOnly or addon.KnowsProfitRecipes(entry)
-    local result = { entry = entry, materials = {} }
-    local salePrice = auctionPrice(entry.id)
-    if salePrice and entry.yield then
-      result.sale = salePrice * entry.yield
-      result.cut = result.sale * addon.AUCTION_CUT_PERCENT / 100
-    end
-
-    local totalCost = 0
-    local complete = entry.yield ~= nil
-    for _, material in ipairs(entry.materials) do
-      local vendorPrice = not cooldownMaterials[material.id] and vendorUnitPrice(material.id) or nil
-      local unitPrice = vendorPrice or auctionPrice(material.id)
-      local cost = unitPrice and unitPrice * material.quantity
-      result.materials[#result.materials + 1] = {
-        id = material.id, quantity = material.quantity, vendor = vendorPrice ~= nil, cost = cost,
-      }
-      if cost then
-        totalCost = totalCost + cost
-      else
-        complete = false
+    if not knownOnly or knowsProfitRecipes(entry) then
+      local result = { entry = entry, materials = {} }
+      local salePrice = auctionPrice(entry.id)
+      if salePrice and entry.yield then
+        result.sale = salePrice * entry.yield
+        result.cut = result.sale * addon.AUCTION_CUT_PERCENT / 100
       end
-    end
-    if complete then
-      result.cost = totalCost
-      if result.sale then
-        result.rawProfit = result.sale - totalCost
-        result.netProfit = result.rawProfit - result.cut
-        if include then
+
+      local totalCost = 0
+      local complete = entry.yield ~= nil
+      for _, material in ipairs(entry.materials) do
+        local vendorPrice = not cooldownMaterials[material.id] and vendorUnitPrice(material.id) or nil
+        local unitPrice = vendorPrice or auctionPrice(material.id)
+        local cost = unitPrice and unitPrice * material.quantity
+        result.materials[#result.materials + 1] = {
+          id = material.id, quantity = material.quantity, vendor = vendorPrice ~= nil, cost = cost,
+        }
+        if cost then
+          totalCost = totalCost + cost
+        else
+          complete = false
+        end
+      end
+      if complete then
+        result.cost = totalCost
+        if result.sale then
+          result.rawProfit = result.sale - totalCost
+          result.netProfit = result.rawProfit - result.cut
           pricedCount = pricedCount + 1
         end
       end
-    end
-    if include then
       results[#results + 1] = result
     end
   end
