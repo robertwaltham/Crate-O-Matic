@@ -182,7 +182,8 @@ function addon.Calculate(api, entries, rewardKey, bundleSource)
 
     if entryPrice and best then
       local total = entryPrice + best.cost
-      local netCost = total - (entry.estimatedPurse or 0)
+      local payout = entry.turnIn and entry.turnIn.money or entry.estimatedPurse or 0
+      local netCost = total - payout
       local reward = entry[rewardKey]
       results[#results + 1] = {
         entry = entry, entryPrice = entryPrice, bundle = best,

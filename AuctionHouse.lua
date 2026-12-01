@@ -31,9 +31,9 @@ local views = {
   {
     label = "Waylaid Crates", entries = addon.crates, rewardKey = "favor",
     itemTitle = "Waylaid Crate", inputTitle = "Cheapest bundle", rewardTitle = "Favor",
-    metric = "Cost / Favor", detail = "Cost per Merchant's Favor",
+    metric = "Net / Favor", detail = "Net cost per Merchant's Favor",
     priceLabel = "Empty crate (AH)", prefix = "Waylaid Crate: ", plural = "crates", missingInput = "fills",
-    note = "Favor shows the base reward. Craft costs assume access to the recipe.",
+    note = "Net cost subtracts the base turn-in silver. Favor shows the base reward. Craft costs assume recipe access.",
   },
   writView,
   profitView,
@@ -58,7 +58,7 @@ local columns = {
   { x = 204, width = 204 },
   { title = "Source", x = 412, width = 74 },
   { x = 489, width = 40 },
-  { title = "Total cost", x = 533, width = 74, align = "RIGHT" },
+  { title = "Net Cost", x = 533, width = 74, align = "RIGHT" },
   { x = 615, width = 70, align = "RIGHT" },
 }
 
@@ -302,10 +302,15 @@ local function showRowTooltip(row)
     end
     GameTooltip:AddLine(" ")
   end
+  local payoutLabel, payout
+  if view == writView then
+    payoutLabel, payout = "Estimated Coin Pouch", purseValue(entry)
+  else
+    payoutLabel = entry.turnIn.estimated and "Turn-in silver (estimated)" or "Turn-in silver"
+    payout = money(entry.turnIn.money)
+  end
   if not result then
-    if view == writView then
-      GameTooltip:AddDoubleLine("Estimated Coin Pouch", purseValue(entry))
-    end
+    GameTooltip:AddDoubleLine(payoutLabel, payout)
     GameTooltip:AddLine("Complete auction prices unavailable.", 1, 0.74, 0.35)
     if row.bundle then
       if row.bundle.recipe then
@@ -324,13 +329,9 @@ local function showRowTooltip(row)
   local bundle = result.bundle
   GameTooltip:AddDoubleLine(view.priceLabel, money(result.entryPrice))
   GameTooltip:AddDoubleLine(("%d x %s"):format(bundle.quantity, itemName(bundle.itemID)), money(bundle.cost))
-  if view == writView then
-    GameTooltip:AddDoubleLine("Upfront cost", money(result.total))
-    GameTooltip:AddDoubleLine("Estimated Coin Pouch", purseValue(entry))
-    GameTooltip:AddDoubleLine("Net cost", money(result.netCost))
-  else
-    GameTooltip:AddDoubleLine("Total", money(result.total))
-  end
+  GameTooltip:AddDoubleLine("Upfront cost", money(result.total))
+  GameTooltip:AddDoubleLine(payoutLabel, payout)
+  GameTooltip:AddDoubleLine("Net cost", money(result.netCost))
   GameTooltip:AddDoubleLine(view.detail, money(result.perReward))
   if bundle.recipe then
     GameTooltip:AddLine(" ")
@@ -566,8 +567,8 @@ local function calculate()
     if crate then
       details.crate:SetText(("%s  |  %d x %s (%s)"):format(crate.entry.name,
         crate.bundle.quantity, itemName(crate.bundle.itemID), crate.bundle.source))
-      details.cost:SetText(("%s filled  |  %d Favor  |  %s per Favor"):format(
-        money(crate.total), crate.reward, money(crate.perReward)))
+      details.cost:SetText(("%s net  |  %d Favor  |  %s per Favor"):format(
+        money(crate.netCost), crate.reward, money(crate.perReward)))
     else
       details.crate:SetText("No complete crate prices cached.")
       details.cost:SetText("")

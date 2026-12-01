@@ -5,37 +5,52 @@ local _, addon = ...
 -- Apprentice through Expert payouts: https://www.wowhead.com/forever/currency=3402/merchants-favor
 -- Artisan base payouts reported by Waylaid Auction Helper 1.2.1 (quests 91902 and 91907).
 -- https://www.curseforge.com/wow/addons/waylaid-auction-helper/files/9580959
+-- Base repeatable quest payouts in copper, by sealed-crate quest ID.
+-- Observed turn-ins: https://guide.wow4ever.se/en/quests/91899 (also 91900-91901 and 91904-91907).
+-- Common Artisan uses the published 10s estimate pending a recorded turn-in for 91902.
+-- https://wowalmanac.com/en/reputations/azeroth-commerce-authority-reputation-professions/
+local crateTurnIns = {
+  [91899] = { money = 250 },  -- Common Apprentice
+  [91900] = { money = 500 },  -- Common Journeyman
+  [91901] = { money = 750 },  -- Common Expert
+  [91902] = { money = 1000, estimated = true }, -- Common Artisan
+  [91904] = { money = 500 },  -- Uncommon Apprentice
+  [91905] = { money = 1000 }, -- Uncommon Journeyman
+  [91906] = { money = 1500 }, -- Uncommon Expert
+  [91907] = { money = 2000 }, -- Uncommon Artisan
+}
+
 addon.crates = {
-  { id = 248682, name = "Apprentice Herbs", favor = 5, bundles = { { 2447, 20 }, { 765, 20 }, { 2449, 10 }, { 785, 10 }, { 2450, 10 } } },
-  { id = 248683, name = "Apprentice Ore", favor = 5, bundles = { { 2770, 20 }, { 2771, 20 } } },
-  { id = 248684, name = "Apprentice Textiles", favor = 5, bundles = { { 2589, 40 }, { 2318, 20 } } },
-  { id = 248685, name = "Apprentice Curiosities", favor = 5, bundles = { { 10940, 20 }, { 10939, 4 }, { 10978, 6 }, { 11084, 2 } } },
-  { id = 248686, name = "Journeyman Herbs", favor = 10, bundles = { { 3820, 10 }, { 2453, 10 }, { 3355, 10 }, { 3369, 10 }, { 3356, 10 } } },
-  { id = 248687, name = "Journeyman Ore", favor = 10, bundles = { { 2775, 10 }, { 2772, 20 } } },
-  { id = 248688, name = "Journeyman Textiles", favor = 10, bundles = { { 2592, 20 }, { 4306, 40 }, { 2319, 20 } } },
-  { id = 248689, name = "Journeyman Curiosities", favor = 10, bundles = { { 11083, 20 }, { 11082, 4 }, { 11138, 6 }, { 11139, 2 } } },
-  { id = 248690, name = "Earthly Expert Herbs", favor = 15, bundles = { { 3357, 20 }, { 3818, 10 }, { 3821, 10 }, { 3358, 10 } } },
-  { id = 248691, name = "Flowering Expert Herbs", favor = 15, bundles = { { 3819, 10 }, { 4625, 10 }, { 8831, 20 }, { 8836, 10 } } },
-  { id = 248692, name = "Expert Ore", favor = 15, bundles = { { 2776, 10 }, { 3858, 20 } } },
-  { id = 248693, name = "Expert Textiles", favor = 15, bundles = { { 4338, 40 }, { 4234, 20 } } },
-  { id = 248694, name = "Expert Curiosities", favor = 15, bundles = { { 11137, 20 }, { 11135, 4 }, { 11177, 6 }, { 11178, 2 } } },
-  { id = 248695, name = "Earthly Artisan Herbs", favor = 20, bundles = { { 13464, 10 }, { 8838, 20 }, { 8839, 10 }, { 8845, 10 }, { 8846, 10 } } },
-  { id = 248696, name = "Flowering Artisan Herbs", favor = 20, bundles = { { 13463, 20 }, { 13465, 20 }, { 13466, 20 }, { 13467, 20 } } },
-  { id = 248697, name = "Artisan Ore", favor = 20, bundles = { { 7911, 10 }, { 10620, 20 }, { 11370, 20 } } },
-  { id = 248698, name = "Artisan Textiles", favor = 20, bundles = { { 14047, 40 }, { 4304, 20 }, { 8170, 20 } } },
-  { id = 248699, name = "Artisan Curiosities", favor = 20, bundles = { { 11176, 20 }, { 11175, 4 }, { 14343, 6 }, { 14344, 2 } } },
-  { id = 248702, name = "Apprentice Fabrics", favor = 10, bundles = { { 4231, 2 }, { 2996, 20 } } },
-  { id = 248703, name = "Apprentice Ingots", favor = 10, bundles = { { 2840, 20 }, { 3576, 20 }, { 2841, 10 } } },
-  { id = 248704, name = "Apprentice Parts", favor = 10, bundles = { { 4359, 16 }, { 4361, 16 }, { 4363, 4 } } },
-  { id = 248705, name = "Journeyman Fabrics", favor = 20, bundles = { { 2997, 6 }, { 4305, 10 }, { 4233, 2 } } },
-  { id = 248706, name = "Journeyman Ingots", favor = 20, bundles = { { 2842, 10 }, { 3575, 20 } } },
-  { id = 248707, name = "Journeyman Parts", favor = 20, bundles = { { 4371, 8 }, { 4375, 7 }, { 4382, 4 }, { 10558, 45 } } },
-  { id = 248708, name = "Expert Fabrics", favor = 30, bundles = { { 4339, 8 }, { 4236, 2 } } },
-  { id = 248709, name = "Expert Ingots", favor = 30, bundles = { { 3860, 20 }, { 3859, 15 }, { 3577, 10 } } },
-  { id = 248710, name = "Expert Parts", favor = 30, bundles = { { 4387, 8 }, { 10559, 5 }, { 10560, 12 }, { 10561, 5 } } },
-  { id = 248711, name = "Artisan Fabrics", favor = 40, bundles = { { 14048, 8 }, { 8172, 2 } } },
-  { id = 248712, name = "Artisan Ingots", favor = 40, bundles = { { 11371, 2 }, { 6037, 10 }, { 12359, 20 } } },
-  { id = 248713, name = "Artisan Parts", favor = 40, bundles = { { 15994, 5 }, { 18631, 5 }, { 16000, 2 } } },
+  { id = 248682, name = "Apprentice Herbs", favor = 5, turnIn = crateTurnIns[91899], bundles = { { 2447, 20 }, { 765, 20 }, { 2449, 10 }, { 785, 10 }, { 2450, 10 } } },
+  { id = 248683, name = "Apprentice Ore", favor = 5, turnIn = crateTurnIns[91899], bundles = { { 2770, 20 }, { 2771, 20 } } },
+  { id = 248684, name = "Apprentice Textiles", favor = 5, turnIn = crateTurnIns[91899], bundles = { { 2589, 40 }, { 2318, 20 } } },
+  { id = 248685, name = "Apprentice Curiosities", favor = 5, turnIn = crateTurnIns[91899], bundles = { { 10940, 20 }, { 10939, 4 }, { 10978, 6 }, { 11084, 2 } } },
+  { id = 248686, name = "Journeyman Herbs", favor = 10, turnIn = crateTurnIns[91900], bundles = { { 3820, 10 }, { 2453, 10 }, { 3355, 10 }, { 3369, 10 }, { 3356, 10 } } },
+  { id = 248687, name = "Journeyman Ore", favor = 10, turnIn = crateTurnIns[91900], bundles = { { 2775, 10 }, { 2772, 20 } } },
+  { id = 248688, name = "Journeyman Textiles", favor = 10, turnIn = crateTurnIns[91900], bundles = { { 2592, 20 }, { 4306, 40 }, { 2319, 20 } } },
+  { id = 248689, name = "Journeyman Curiosities", favor = 10, turnIn = crateTurnIns[91900], bundles = { { 11083, 20 }, { 11082, 4 }, { 11138, 6 }, { 11139, 2 } } },
+  { id = 248690, name = "Earthly Expert Herbs", favor = 15, turnIn = crateTurnIns[91901], bundles = { { 3357, 20 }, { 3818, 10 }, { 3821, 10 }, { 3358, 10 } } },
+  { id = 248691, name = "Flowering Expert Herbs", favor = 15, turnIn = crateTurnIns[91901], bundles = { { 3819, 10 }, { 4625, 10 }, { 8831, 20 }, { 8836, 10 } } },
+  { id = 248692, name = "Expert Ore", favor = 15, turnIn = crateTurnIns[91901], bundles = { { 2776, 10 }, { 3858, 20 } } },
+  { id = 248693, name = "Expert Textiles", favor = 15, turnIn = crateTurnIns[91901], bundles = { { 4338, 40 }, { 4234, 20 } } },
+  { id = 248694, name = "Expert Curiosities", favor = 15, turnIn = crateTurnIns[91901], bundles = { { 11137, 20 }, { 11135, 4 }, { 11177, 6 }, { 11178, 2 } } },
+  { id = 248695, name = "Earthly Artisan Herbs", favor = 20, turnIn = crateTurnIns[91902], bundles = { { 13464, 10 }, { 8838, 20 }, { 8839, 10 }, { 8845, 10 }, { 8846, 10 } } },
+  { id = 248696, name = "Flowering Artisan Herbs", favor = 20, turnIn = crateTurnIns[91902], bundles = { { 13463, 20 }, { 13465, 20 }, { 13466, 20 }, { 13467, 20 } } },
+  { id = 248697, name = "Artisan Ore", favor = 20, turnIn = crateTurnIns[91902], bundles = { { 7911, 10 }, { 10620, 20 }, { 11370, 20 } } },
+  { id = 248698, name = "Artisan Textiles", favor = 20, turnIn = crateTurnIns[91902], bundles = { { 14047, 40 }, { 4304, 20 }, { 8170, 20 } } },
+  { id = 248699, name = "Artisan Curiosities", favor = 20, turnIn = crateTurnIns[91902], bundles = { { 11176, 20 }, { 11175, 4 }, { 14343, 6 }, { 14344, 2 } } },
+  { id = 248702, name = "Apprentice Fabrics", favor = 10, turnIn = crateTurnIns[91904], bundles = { { 4231, 2 }, { 2996, 20 } } },
+  { id = 248703, name = "Apprentice Ingots", favor = 10, turnIn = crateTurnIns[91904], bundles = { { 2840, 20 }, { 3576, 20 }, { 2841, 10 } } },
+  { id = 248704, name = "Apprentice Parts", favor = 10, turnIn = crateTurnIns[91904], bundles = { { 4359, 16 }, { 4361, 16 }, { 4363, 4 } } },
+  { id = 248705, name = "Journeyman Fabrics", favor = 20, turnIn = crateTurnIns[91905], bundles = { { 2997, 6 }, { 4305, 10 }, { 4233, 2 } } },
+  { id = 248706, name = "Journeyman Ingots", favor = 20, turnIn = crateTurnIns[91905], bundles = { { 2842, 10 }, { 3575, 20 } } },
+  { id = 248707, name = "Journeyman Parts", favor = 20, turnIn = crateTurnIns[91905], bundles = { { 4371, 8 }, { 4375, 7 }, { 4382, 4 }, { 10558, 45 } } },
+  { id = 248708, name = "Expert Fabrics", favor = 30, turnIn = crateTurnIns[91906], bundles = { { 4339, 8 }, { 4236, 2 } } },
+  { id = 248709, name = "Expert Ingots", favor = 30, turnIn = crateTurnIns[91906], bundles = { { 3860, 20 }, { 3859, 15 }, { 3577, 10 } } },
+  { id = 248710, name = "Expert Parts", favor = 30, turnIn = crateTurnIns[91906], bundles = { { 4387, 8 }, { 10559, 5 }, { 10560, 12 }, { 10561, 5 } } },
+  { id = 248711, name = "Artisan Fabrics", favor = 40, turnIn = crateTurnIns[91907], bundles = { { 14048, 8 }, { 8172, 2 } } },
+  { id = 248712, name = "Artisan Ingots", favor = 40, turnIn = crateTurnIns[91907], bundles = { { 11371, 2 }, { 6037, 10 }, { 12359, 20 } } },
+  { id = 248713, name = "Artisan Parts", favor = 40, turnIn = crateTurnIns[91907], bundles = { { 15994, 5 }, { 18631, 5 }, { 16000, 2 } } },
 }
 
 -- Writ objectives and reputation from Crate Expectations 0.2 (MIT),
