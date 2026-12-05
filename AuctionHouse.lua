@@ -183,7 +183,8 @@ local function shopForRow(row)
     return
   end
 
-  -- Wait for the exact, localized names, including items not seen this session.
+  -- Wait for localized base names, including items not seen this session.
+  local searchWrit = panel.view == writView
   local terms = {}
   panel.shoppingRequest = terms
   panel.status:SetText("Looking up item names for Auctionator…")
@@ -191,7 +192,11 @@ local function shopForRow(row)
     local item = Item:CreateFromItemID(itemID)
     item:ContinueOnItemLoad(function()
       if panel.shoppingRequest ~= terms then return end
-      terms[index] = { searchString = item:GetItemName(), quantity = quantities[itemID], isExact = true }
+      terms[index] = {
+        searchString = item:GetItemName(),
+        quantity = quantities[itemID],
+        isExact = not (searchWrit and addon.randomAffixItems[itemID]),
+      }
       remaining = remaining - 1
       if remaining == 0 then
         panel.shoppingRequest = nil
